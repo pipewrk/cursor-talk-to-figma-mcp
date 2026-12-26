@@ -2863,8 +2863,8 @@ function processFigmaNodeResponse(result: unknown): any {
 // Update the connectToFigma function
 function connectToFigma(port: number = 3055) {
   // If already connected, do nothing
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    logger.info('Already connected to Figma');
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    logger.info('Figma socket already open or connecting');
     return;
   }
 
@@ -2914,7 +2914,7 @@ function connectToFigma(port: number = 3055) {
           }, 60000); // 60 second timeout for inactivity
 
           // Log progress
-          logger.info(`Progress update for ${progressData.commandType}: ${progressData.progress}% - ${progressData.message}`);
+          logger.info(`Progress update for ${progressData.commandType}: ${progressData.progress}%`);
 
           // For completed updates, we could resolve the request early if desired
           if (progressData.status === 'completed' && progressData.progress === 100) {
@@ -2931,14 +2931,12 @@ function connectToFigma(port: number = 3055) {
 
       // Handle regular responses
       const myResponse = json.message;
-      logger.debug(`Received message: ${JSON.stringify(myResponse)}`);
-      logger.log('myResponse' + JSON.stringify(myResponse));
 
       // Handle response to a request
       if (
-        myResponse.id &&
+        myResponse?.id &&
         pendingRequests.has(myResponse.id) &&
-        myResponse.result
+        ("result" in myResponse || "error" in myResponse)
       ) {
         const request = pendingRequests.get(myResponse.id)!;
         clearTimeout(request.timeout);
@@ -2947,15 +2945,12 @@ function connectToFigma(port: number = 3055) {
           logger.error(`Error from Figma: ${myResponse.error}`);
           request.reject(new Error(myResponse.error));
         } else {
-          if (myResponse.result) {
-            request.resolve(myResponse.result);
-          }
+          request.resolve(myResponse.result);
         }
 
         pendingRequests.delete(myResponse.id);
       } else {
         // Handle broadcast messages or events
-        logger.info(`Received broadcast message: ${JSON.stringify(myResponse)}`);
       }
     } catch (error) {
       logger.error(`Error parsing message: ${error instanceof Error ? error.message : String(error)}`);
@@ -2985,14 +2980,29 @@ function connectToFigma(port: number = 3055) {
 
 // Function to join a channel
 async function joinChannel(channelName: string): Promise<void> {
-  if (!ws || ws.readyState !== WebSocket.OPEN) {
-    throw new Error("Not connected to Figma");
+  connectToFigma();
+  const socket = ws;
+  if (!socket) throw new Error("Not connected to Figma");
+  if (socket.readyState === WebSocket.CONNECTING) {
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        socket.off("open", onOpen);
+        socket.off("error", onError);
+        socket.off("close", onClose);
+      };
+      const onOpen = () => { cleanup(); resolve(); };
+      const onError = (error: Error) => { cleanup(); reject(error); };
+      const onClose = () => { cleanup(); reject(new Error("Figma connection closed")); };
+      socket.once("open", onOpen);
+      socket.once("error", onError);
+      socket.once("close", onClose);
+    });
   }
+  if (socket.readyState !== WebSocket.OPEN) throw new Error("Not connected to Figma");
 
   try {
     await sendCommandToFigma("join", { channel: channelName });
     currentChannel = channelName;
-    logger.info(`Joined channel: ${channelName}`);
   } catch (error) {
     logger.error(`Failed to join channel: ${error instanceof Error ? error.message : String(error)}`);
     throw error;
@@ -3056,7 +3066,6 @@ function sendCommandToFigma(
 
     // Send the request
     logger.info(`Sending command to Figma: ${command}`);
-    logger.debug(`Request details: ${JSON.stringify(request)}`);
     ws.send(JSON.stringify(request));
   });
 }

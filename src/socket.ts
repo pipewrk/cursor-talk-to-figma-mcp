@@ -40,6 +40,7 @@ function handleConnection(ws: ServerWebSocket<any>) {
 
 const server = Bun.serve({
   port: 3055,
+  hostname: "127.0.0.1",
   // uncomment this to allow connections in windows wsl
   // hostname: "0.0.0.0",
   fetch(req: Request, server: Server) {
@@ -77,14 +78,6 @@ const server = Bun.serve({
     message(ws: ServerWebSocket<any>, message: string | Buffer) {
       try {
         const data = JSON.parse(message as string);
-        console.log(`\n=== Received message from client ===`);
-        console.log(`Type: ${data.type}, Channel: ${data.channel || 'N/A'}`);
-        if (data.message?.command) {
-          console.log(`Command: ${data.message.command}, ID: ${data.id}`);
-        } else if (data.message?.result) {
-          console.log(`Response: ID: ${data.id}, Has Result: ${!!data.message.result}`);
-        }
-        console.log(`Full message:`, JSON.stringify(data, null, 2));
 
         if (data.type === "join") {
           const channelName = data.channel;
@@ -105,7 +98,6 @@ const server = Bun.serve({
           const channelClients = channels.get(channelName)!;
           channelClients.add(ws);
 
-          console.log(`\n✓ Client joined channel "${channelName}" (${channelClients.size} total clients)`);
 
           // Notify client they joined successfully
           ws.send(JSON.stringify({
@@ -168,16 +160,14 @@ const server = Bun.serve({
                 sender: "peer",
                 channel: channelName
               };
-              console.log(`\n=== Broadcasting to peer #${broadcastCount} ===`);
-              console.log(JSON.stringify(broadcastMessage, null, 2));
               client.send(JSON.stringify(broadcastMessage));
             }
           });
           
           if (broadcastCount === 0) {
-            console.log(`⚠️  No other clients in channel "${channelName}" to receive message!`);
+            console.log("No connected peer for message");
           } else {
-            console.log(`✓ Broadcast to ${broadcastCount} peer(s) in channel "${channelName}"`);
+            console.log(`Broadcast to ${broadcastCount} peer(s)`);
           }
         }
 
@@ -196,7 +186,7 @@ const server = Bun.serve({
           });
         }
       } catch (err) {
-        console.error("Error handling message:", err);
+        console.error("Invalid relay message");
       }
     },
     close(ws: ServerWebSocket<any>) {
